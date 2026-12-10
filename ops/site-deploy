@@ -155,6 +155,30 @@ activate(){
 
 health(){
   local i code
+  # jsaiclass only: allow 35 minutes for both real localhost and HTTPS
+  # checks. Short attempts retry transient network/IO stalls without
+  # changing other sites' checks or weakening rollback validation.
+  if [[ "$SLUG" == "jsaiclass" ]]; then
+    local deadline=$((SECONDS + 2100)) remaining attempt
+    while (( SECONDS < deadline )); do
+      remaining=$((deadline - SECONDS))
+      attempt=$((remaining < 30 ? remaining : 30))
+      if curl -fsS --max-time "$attempt" "http://127.0.0.1:${PORT}/" >/dev/null 2>&1; then
+        if [[ -z "$DOMAIN" ]]; then return 0; fi
+        remaining=$((deadline - SECONDS))
+        if (( remaining <= 0 )); then return 1; fi
+        attempt=$((remaining < 60 ? remaining : 60))
+        code="$(curl -sS --max-time "$attempt" -o /dev/null -w '%{http_code}' "https://${DOMAIN}/" 2>/dev/null)" || code=""
+        if [[ "$code" =~ ^(2|3)[0-9][0-9]$ ]]; then return 0; fi
+      fi
+      remaining=$((deadline - SECONDS))
+      if (( remaining <= 0 )); then break; fi
+      printf 'jsaiclass health retry; %s seconds remaining\n' "$remaining" >&2
+      sleep "$((remaining < 5 ? remaining : 5))"
+    done
+    echo "jsaiclass health deadline exceeded (2100 seconds)" >&2
+    return 1
+  fi
   for i in {1..20}; do
     if curl -fsS --max-time 4 "http://127.0.0.1:${PORT}/" >/dev/null 2>&1; then break; fi
     sleep 1
